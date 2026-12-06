@@ -28,6 +28,7 @@ import {
 import { AdminSettingsPage } from './features/admin/AdminSettingsPage';
 import { AdminUsersPage } from './features/admin/AdminUsersPage';
 import { RiderPortalPage } from './features/rider/RiderPortalPage';
+import { DemoPreviewModal } from './components/ui/DemoPreviewModal';
 
 export default function App() {
   return (
@@ -36,6 +37,7 @@ export default function App() {
         <StoreProvider>
           <CartProvider>
             <Toaster position="top-right" richColors />
+            <DemoPreviewModal />
             <Routes>
               {/* Customer-Facing Storefront */}
               <Route element={<CustomerLayout />}>

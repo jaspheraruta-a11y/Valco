@@ -210,6 +210,42 @@
   }
 }
 
+/* Demo preview reminder — smooth fade + subtle scale entrance */
+@keyframes valco-demo-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes valco-demo-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.valco-demo-overlay {
+  animation: valco-demo-overlay-in 200ms ease-out both;
+}
+
+.valco-demo-panel {
+  animation: valco-demo-panel-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .valco-demo-overlay,
+  .valco-demo-panel {
+    animation: none !important;
+  }
+}
+
 @media print {
   body * {
     visibility: hidden;
