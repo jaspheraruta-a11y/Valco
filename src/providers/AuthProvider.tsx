@@ -6,7 +6,6 @@ import type { AuthUserProfile } from '../types/cafe';
 
 interface AuthActionResult {
   ok: boolean;
-  needsEmailConfirmation?: boolean;
   error?: string;
 }
 
@@ -18,7 +17,6 @@ interface AuthContextValue {
   error: string | null;
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<AuthActionResult>;
-  signUp: (email: string, password: string, fullName: string) => Promise<AuthActionResult>;
   logout: () => Promise<void>;
   getFreshToken: () => Promise<string | null>;
 }
@@ -105,34 +103,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [syncSession],
   );
 
-  const signUp = useCallback(
-    async (email: string, password: string, fullName: string): Promise<AuthActionResult> => {
-      if (!supabase) {
-        return { ok: false, error: 'Supabase Auth is not configured yet.' };
-      }
-      setError(null);
-      const { data, error: authErr } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
-        options: {
-          data: {
-            full_name: fullName.trim() || undefined,
-          },
-        },
-      });
-      if (authErr) {
-        setError(authErr.message);
-        return { ok: false, error: authErr.message };
-      }
-      if (data.session) {
-        await syncSession(data.session);
-        return { ok: true, needsEmailConfirmation: false };
-      }
-      return { ok: true, needsEmailConfirmation: true };
-    },
-    [syncSession],
-  );
-
   const logout = useCallback(async () => {
     if (supabase) {
       await supabase.auth.signOut();
@@ -161,7 +131,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         error,
         isConfigured: isClientSupabaseConfigured,
         signIn,
-        signUp,
         logout,
         getFreshToken,
       }}

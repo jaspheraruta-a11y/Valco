@@ -71,17 +71,14 @@ function playNotificationChime() {
 }
 
 export function AdminLayout() {
-  const { user, profile, loading, error, isConfigured, signIn, signUp, logout, getFreshToken } =
+  const { user, profile, loading, error, isConfigured, signIn, logout, getFreshToken } =
     useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [lastEventTick, setLastEventTick] = useState(0);
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [formNotice, setFormNotice] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   const soundRef = useRef(soundEnabled);
@@ -247,31 +244,14 @@ export function AdminLayout() {
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    setFormNotice(null);
     if (!email.trim() || !password) {
       setFormError('Please enter your email and password.');
       return;
     }
     setSubmitting(true);
     try {
-      if (authMode === 'signin') {
-        const res = await signIn(email, password);
-        if (!res.ok) setFormError(res.error || 'Sign-in failed.');
-      } else {
-        if (password.length < 6) {
-          setFormError('Password must be at least 6 characters.');
-          return;
-        }
-        const res = await signUp(email, password, fullName);
-        if (!res.ok) {
-          setFormError(res.error || 'Account creation failed.');
-        } else if (res.needsEmailConfirmation) {
-          setFormNotice(
-            'Account created! Check your email inbox to confirm your address, then sign in.',
-          );
-          setAuthMode('signin');
-        }
-      }
+      const res = await signIn(email, password);
+      if (!res.ok) setFormError(res.error || 'Sign-in failed.');
     } finally {
       setSubmitting(false);
     }
@@ -337,44 +317,12 @@ export function AdminLayout() {
           <div>
             <p className="text-xs font-medium text-[#C98A3E]">VALCO Cafe Operations</p>
             <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#3D2817] mt-1">
-              {authMode === 'signin' ? 'Staff & Admin Sign-In' : 'Create Admin Account'}
+              Staff &amp; Admin Sign-In
             </h1>
             <p className="text-sm text-[#82776D] mt-2 leading-relaxed">
-              {authMode === 'signin'
-                ? 'Sign in with your Supabase staff credentials to manage live orders, menu items, operating hours, and catering inquiries.'
-                : 'The first account created on a fresh Supabase project is automatically granted admin privileges.'}
+              Sign in with your Supabase staff credentials to manage live orders, menu items,
+              operating hours, and catering inquiries.
             </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1 p-1 bg-[#FAF6F0] border border-[#E8DDD0] rounded-lg">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('signin');
-                setFormError(null);
-              }}
-              className={`h-9 rounded-md text-xs font-medium transition-colors ${
-                authMode === 'signin'
-                  ? 'bg-[#3D2817] text-[#FAF6F0]'
-                  : 'text-[#82776D] hover:text-[#3D2817]'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('signup');
-                setFormError(null);
-              }}
-              className={`h-9 rounded-md text-xs font-medium transition-colors ${
-                authMode === 'signup'
-                  ? 'bg-[#3D2817] text-[#FAF6F0]'
-                  : 'text-[#82776D] hover:text-[#3D2817]'
-              }`}
-            >
-              Create Account
-            </button>
           </div>
 
           {(formError || error) && (
@@ -383,31 +331,7 @@ export function AdminLayout() {
             </div>
           )}
 
-          {formNotice && (
-            <div className="p-3 rounded-lg bg-[#5B7A43]/15 text-[#3D552B] text-xs">
-              {formNotice}
-            </div>
-          )}
-
           <form onSubmit={handleAuthSubmit} className="space-y-4">
-            {authMode === 'signup' && (
-              <div>
-                <label
-                  htmlFor="admin-name"
-                  className="block text-xs font-medium text-[#3D2817] mb-1.5"
-                >
-                  Full Name
-                </label>
-                <Input
-                  id="admin-name"
-                  type="text"
-                  autoComplete="name"
-                  placeholder="VALCO Manager"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                />
-              </div>
-            )}
             <div>
               <label
                 htmlFor="admin-email"
@@ -435,7 +359,7 @@ export function AdminLayout() {
               <Input
                 id="admin-password"
                 type="password"
-                autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'}
+                autoComplete="current-password"
                 required
                 placeholder="••••••••"
                 value={password}
@@ -443,13 +367,7 @@ export function AdminLayout() {
               />
             </div>
             <Button type="submit" size="lg" className="w-full" disabled={submitting}>
-              {submitting
-                ? authMode === 'signin'
-                  ? 'Signing In…'
-                  : 'Creating Account…'
-                : authMode === 'signin'
-                  ? 'Sign In to Dashboard'
-                  : 'Create Staff Account'}
+              {submitting ? 'Signing In…' : 'Sign In to Dashboard'}
             </Button>
           </form>
 
