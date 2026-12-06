@@ -1,0 +1,6 @@
+{
+  "name": "VALCO Cafe",
+  "description": "Mobile-first cafe storefront, online ordering, group reservations, party platters, VALCO Drink Station catering, and admin operations dashboard.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
