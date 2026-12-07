@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Bike,
   CheckCircle2,
@@ -8,14 +8,13 @@ import {
   MapPin,
   Navigation,
   Phone,
-  ShieldAlert,
   Truck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../providers/AuthProvider';
 import { apiRequest } from '../../lib/api';
 import type { OrderRecord } from '../../types/cafe';
-import { Button, Input } from '../../components/ui/primitives';
+import { Button } from '../../components/ui/primitives';
 import {
   DeliveryLocationPicker,
   VALCO_STORE_LOCATION,
@@ -26,17 +25,13 @@ import {
   formatPaymentStatus,
   formatPhp,
 } from '../../lib/utils';
+import { RiderLocationSharing } from './RiderLocationSharing';
 
 type RiderTab = 'mine' | 'available' | 'completed';
 
 export function RiderPortalPage() {
-  const { user, profile, loading: authLoading, error: authError, isConfigured, signIn, logout, getFreshToken } =
-    useAuth();
-
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [signingIn, setSigningIn] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const { profile, logout, getFreshToken } = useAuth();
+  const navigate = useNavigate();
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
@@ -46,6 +41,11 @@ export function RiderPortalPage() {
   const isRiderAuthorized =
     profile?.role === 'rider' || profile?.role === 'staff' || profile?.role === 'admin';
   const isStaffOrAdmin = profile?.role === 'admin' || profile?.role === 'staff';
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
 
   const loadOrders = useCallback(
     async (silent = false) => {
@@ -125,28 +125,20 @@ export function RiderPortalPage() {
     [myActiveOrders],
   );
 
+  const outForDeliveryOrders = useMemo(
+    () =>
+      myActiveOrders.filter(
+        (o) => o.status === 'out_for_delivery' && o.riderId === profile?.id,
+      ),
+    [myActiveOrders, profile?.id],
+  );
+
   const visibleOrders =
     activeTab === 'mine'
       ? myActiveOrders
       : activeTab === 'available'
         ? availableOrders
         : completedOrders;
-
-  const handleSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    if (!email.trim() || !password) {
-      setFormError('Please enter your rider email and password.');
-      return;
-    }
-    setSigningIn(true);
-    try {
-      const res = await signIn(email, password);
-      if (!res.ok) setFormError(res.error || 'Sign-in failed.');
-    } finally {
-      setSigningIn(false);
-    }
-  };
 
   const handleClaim = async (orderId: string, startImmediately = false) => {
     setBusyOrderId(orderId);
@@ -203,132 +195,6 @@ export function RiderPortalPage() {
     }
   };
 
-  if (authLoading) {
-    return (
-      <div className="min-h-[100dvh] bg-[#FAF6F0] flex items-center justify-center p-6">
-        <p className="text-sm text-[#82776D]">Verifying rider session…</p>
-      </div>
-    );
-  }
-
-  if (!isConfigured) {
-    return (
-      <div className="min-h-[100dvh] bg-[#FAF6F0] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white border border-[#E8DDD0] rounded-2xl p-5 sm:p-8 text-center space-y-4">
-          <Bike className="w-10 h-10 text-[#C98A3E] mx-auto" />
-          <h1 className="font-serif text-2xl font-semibold text-[#3D2817]">
-            Supabase Setup Required
-          </h1>
-          <p className="text-sm text-[#82776D]">
-            Configure your Supabase project credentials first to activate rider dispatch.
-          </p>
-          <Link to="/" className="block">
-            <Button variant="outline" className="w-full sm:w-auto">Return to Storefront</Button>
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="min-h-[100dvh] bg-[#FAF6F0] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white border border-[#E8DDD0] rounded-2xl p-5 sm:p-8 space-y-6">
-          <div>
-            <p className="text-xs font-medium text-[#C98A3E]">VALCO Delivery Dispatch</p>
-            <h1 className="font-serif text-fluid-page font-semibold text-[#3D2817] mt-1">
-              Rider Portal Sign-In
-            </h1>
-            <p className="text-sm text-[#82776D] mt-2 leading-relaxed">
-              Sign in with your VALCO rider credentials to view assigned deliveries, follow pinned
-              drop-off maps, and update live delivery status.
-            </p>
-          </div>
-
-          {(formError || authError) && (
-            <div className="p-3 rounded-lg bg-[#A63A2B]/10 text-[#A63A2B] text-xs">
-              {formError || authError}
-            </div>
-          )}
-
-          <form onSubmit={handleSignIn} className="space-y-4">
-            <div>
-              <label
-                htmlFor="rider-email"
-                className="block text-xs font-medium text-[#3D2817] mb-1.5"
-              >
-                Email Address
-              </label>
-              <Input
-                id="rider-email"
-                type="email"
-                autoComplete="email"
-                required
-                placeholder="rider@valcocafe.ph"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="rider-password"
-                className="block text-xs font-medium text-[#3D2817] mb-1.5"
-              >
-                Password
-              </label>
-              <Input
-                id="rider-password"
-                type="password"
-                autoComplete="current-password"
-                required
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-            <Button type="submit" size="lg" className="w-full" disabled={signingIn}>
-              {signingIn ? 'Signing In…' : 'Sign In to Rider Portal'}
-            </Button>
-          </form>
-
-          <div className="pt-4 border-t border-[#E8DDD0] flex items-center justify-between text-xs text-[#82776D]">
-            <Link to="/" className="hover:text-[#3D2817]">
-              ← Storefront
-            </Link>
-            <Link to="/admin" className="hover:text-[#3D2817]">
-              Staff Admin Portal →
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isRiderAuthorized) {
-    return (
-      <div className="min-h-[100dvh] bg-[#FAF6F0] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white border border-[#E8DDD0] rounded-2xl p-5 sm:p-8 text-center space-y-4">
-          <ShieldAlert className="w-10 h-10 text-[#A63A2B] mx-auto" />
-          <h1 className="font-serif text-2xl font-semibold text-[#3D2817]">
-            Rider Access Required
-          </h1>
-          <p className="text-sm text-[#82776D]">
-            Signed in as <strong className="text-[#30251D] break-all">{user.email}</strong>. Ask a VALCO
-            administrator to assign the <strong>Rider</strong> role to your account in Admin → Users.
-          </p>
-          <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
-            <Button variant="outline" onClick={() => void logout()} className="w-full sm:w-auto">
-              Sign Out
-            </Button>
-            <Link to="/" className="w-full sm:w-auto">
-              <Button className="w-full sm:w-auto">Customer Website</Button>
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-[100dvh] bg-[#F7F4EE] text-[#30251D] flex flex-col overflow-x-clip">
       {/* Clean Top Bar */}
@@ -356,7 +222,7 @@ export function RiderPortalPage() {
           )}
           <button
             type="button"
-            onClick={() => void logout()}
+            onClick={() => void handleLogout()}
             className="inline-flex items-center gap-1.5 h-10 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-[#E8DDD0] text-xs font-medium text-[#A63A2B] hover:bg-[#A63A2B]/10 whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -404,6 +270,13 @@ export function RiderPortalPage() {
             </p>
           </div>
         </div>
+
+        {/* Live GPS location sharing for active deliveries */}
+        <RiderLocationSharing
+          activeDeliveries={outForDeliveryOrders}
+          getFreshToken={getFreshToken}
+          onDeliveryClosed={() => void loadOrders(true)}
+        />
 
         {/* Segmented Queue Switcher */}
         <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 bg-[#EFE7DC] p-1 rounded-xl w-full sm:w-auto">

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase, isClientSupabaseConfigured } from '../lib/supabase/client';
 import { apiRequest } from '../lib/api';
@@ -7,6 +7,8 @@ import type { AuthUserProfile } from '../types/cafe';
 interface AuthActionResult {
   ok: boolean;
   error?: string;
+  /** The server-verified profile, when sign-in and verification both succeed. */
+  profile?: AuthUserProfile | null;
 }
 
 interface AuthContextValue {
@@ -30,30 +32,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const syncSession = useCallback(async (session: Session | null) => {
-    if (!session?.user || !session.access_token) {
-      setUser(null);
-      setProfile(null);
-      setAccessToken(null);
-      setLoading(false);
-      return;
-    }
+  // Guards against out-of-order profile lookups when accounts are switched or
+  // sessions refresh quickly. Only the newest sync may write state.
+  const syncSeq = useRef(0);
 
-    try {
+  const syncSession = useCallback(
+    async (session: Session | null): Promise<AuthUserProfile | null> => {
+      const seq = ++syncSeq.current;
+
+      if (!session?.user || !session.access_token) {
+        setUser(null);
+        setProfile(null);
+        setAccessToken(null);
+        setError(null);
+        setLoading(false);
+        return null;
+      }
+
+      // Keep loading true until the role has been verified so protected
+      // dashboards never render before authorization completes.
+      setLoading(true);
       setError(null);
       setUser(session.user);
       setAccessToken(session.access_token);
-      const res = await apiRequest<{ user: AuthUserProfile }>('/api/auth/me', {
-        token: session.access_token,
-      });
-      setProfile(res.user);
-    } catch (err: any) {
-      setError(err?.message || 'Unable to verify staff profile.');
-      setProfile(null);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+
+      try {
+        const res = await apiRequest<{ user: AuthUserProfile }>('/api/auth/me', {
+          token: session.access_token,
+        });
+        if (seq !== syncSeq.current) return null;
+        setProfile(res.user);
+        return res.user;
+      } catch (err: any) {
+        if (seq !== syncSeq.current) return null;
+        setError(err?.message || 'Unable to verify your VALCO profile.');
+        setProfile(null);
+        return null;
+      } finally {
+        if (seq === syncSeq.current) setLoading(false);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!supabase) {
@@ -73,8 +93,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (mounted) void syncSession(session);
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      // A token refresh keeps the same user; just keep the token fresh without
+      // flashing the verification loader or re-fetching the role.
+      if (event === 'TOKEN_REFRESHED') {
+        setAccessToken(session?.access_token ?? null);
+        return;
+      }
+      void syncSession(session);
     });
 
     return () => {
@@ -97,13 +124,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setError(authErr.message);
         return { ok: false, error: authErr.message };
       }
-      await syncSession(data.session);
-      return { ok: true };
+      // Resolve the role from public.profiles (via the authenticated API) before
+      // reporting success, so callers can route deterministically.
+      const resolvedProfile = await syncSession(data.session);
+      return { ok: true, profile: resolvedProfile };
     },
     [syncSession],
   );
 
   const logout = useCallback(async () => {
+    // Invalidate any in-flight profile lookup so a stale role cannot land after
+    // the user has signed out or switched accounts.
+    syncSeq.current += 1;
     if (supabase) {
       await supabase.auth.signOut();
     }
@@ -111,6 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
     setAccessToken(null);
     setError(null);
+    setLoading(false);
   }, []);
 
   const getFreshToken = useCallback(async () => {

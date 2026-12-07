@@ -197,20 +197,12 @@ export function CustomerLayout() {
 
             <div className="p-3 border-t border-[#E8DDD0] bg-[#FAF6F0]/60 space-y-1 pb-[max(1rem,env(safe-area-inset-bottom))] shrink-0">
               <Link
-                to="/rider"
+                to="/login"
                 onClick={() => setMobileMenuOpen(false)}
                 className="flex items-center gap-2.5 min-h-[44px] px-3 py-2 rounded-lg text-xs font-medium text-[#82776D] hover:text-[#3D2817] hover:bg-white"
               >
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Rider Delivery Portal</span>
-              </Link>
-              <Link
-                to="/admin"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex items-center gap-2.5 min-h-[44px] px-3 py-2 rounded-lg text-xs font-medium text-[#82776D] hover:text-[#3D2817] hover:bg-white"
-              >
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Staff & Admin Portal</span>
+                <span>Staff, Rider &amp; Team Sign-In</span>
               </Link>
             </div>
           </div>
@@ -378,11 +370,8 @@ export function CustomerLayout() {
               <Link to="/track" className="hover:text-white underline-offset-4 hover:underline">
                 Track Your Order
               </Link>
-              <Link to="/rider" className="hover:text-white underline-offset-4 hover:underline">
-                Rider Portal
-              </Link>
-              <Link to="/admin" className="hover:text-white underline-offset-4 hover:underline">
-                Staff Admin Portal
+              <Link to="/login" className="hover:text-white underline-offset-4 hover:underline">
+                Team Sign-In
               </Link>
             </div>
           </div>

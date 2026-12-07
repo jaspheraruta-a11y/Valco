@@ -85,16 +85,9 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
       if (promoted) profile = promoted;
     }
 
-    const metadataRole =
-      typeof authUser.user_metadata?.valco_role === 'string'
-        ? authUser.user_metadata.valco_role.toLowerCase()
-        : null;
-    const effectiveRole =
-      profile.role === 'admin' || profile.role === 'staff' || profile.role === 'rider'
-        ? profile.role
-        : metadataRole === 'rider'
-          ? 'rider'
-          : profile.role;
+    // The role is always taken from the authoritative public.profiles record.
+    // Never trust user_metadata, localStorage, or any client-supplied role.
+    const effectiveRole = profile.role;
 
     req.user = { id: authUser.id, email };
     req.dbUser = {

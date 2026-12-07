@@ -3408,8 +3408,8 @@ router.patch('/admin/users/:id/role', requireAdminOnly, async (req: AuthRequest,
     if (!['admin', 'staff', 'rider', 'customer'].includes(role)) {
       return res.status(400).json({ error: 'Invalid role selected.' });
     }
-    if (targetId === req.user?.id && role !== 'admin') {
-      return res.status(400).json({ error: 'You cannot demote your own admin account.' });
+    if (targetId === req.user?.id) {
+      return res.status(400).json({ error: 'You cannot change your own role.' });
     }
 
     // Keep Supabase Auth metadata in sync for pre-migration rider support
@@ -3552,6 +3552,422 @@ router.patch(
     }
   },
 );
+
+// ============================================================================
+// LIVE RIDER GPS TRACKING
+// ============================================================================
+
+const RIDER_LOCATION_MIN_INTERVAL_MS = 2500;
+const riderLocationLastWrite = new Map<string, number>();
+const riderLocationReadHits = new Map<string, number[]>();
+
+function checkRiderLocationThrottle(riderId: string): {
+  allowed: boolean;
+  retryAfterSeconds: number;
+} {
+  const now = Date.now();
+
+  if (riderLocationLastWrite.size > 1000) {
+    for (const [key, ts] of riderLocationLastWrite.entries()) {
+      if (now - ts > 15 * 60 * 1000) riderLocationLastWrite.delete(key);
+    }
+  }
+
+  const last = riderLocationLastWrite.get(riderId) ?? 0;
+  const elapsed = now - last;
+  if (elapsed < RIDER_LOCATION_MIN_INTERVAL_MS) {
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(
+        1,
+        Math.ceil((RIDER_LOCATION_MIN_INTERVAL_MS - elapsed) / 1000),
+      ),
+    };
+  }
+
+  riderLocationLastWrite.set(riderId, now);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+function checkRiderLocationReadLimit(key: string, maxPerMinute = 120): boolean {
+  const now = Date.now();
+  const cutoff = now - 60_000;
+
+  if (riderLocationReadHits.size > 2000) {
+    for (const [entryKey, timestamps] of riderLocationReadHits.entries()) {
+      const fresh = timestamps.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) riderLocationReadHits.delete(entryKey);
+      else riderLocationReadHits.set(entryKey, fresh);
+    }
+  }
+
+  const recent = (riderLocationReadHits.get(key) || []).filter((ts) => ts > cutoff);
+  if (recent.length >= maxPerMinute) {
+    riderLocationReadHits.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  riderLocationReadHits.set(key, recent);
+  return true;
+}
+
+function isMissingRiderLocationsTable(err: any): boolean {
+  if (!err) return false;
+  return (
+    err.code === '42P01' ||
+    err.code === 'PGRST205' ||
+    /rider_locations/i.test(String(err.message || ''))
+  );
+}
+
+function resolveRequestIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  return (
+    (typeof forwarded === 'string' ? forwarded.split(',')[0]?.trim() : req.ip) || 'unknown'
+  );
+}
+
+function mapAdminRiderLocation(mappedOrder: any, location: any, riderName: string | null) {
+  const lat = location ? Number(location.latitude) : NaN;
+  const lng = location ? Number(location.longitude) : NaN;
+  const acc = location?.accuracy != null ? Number(location.accuracy) : NaN;
+
+  return {
+    orderId: mappedOrder.id,
+    orderReference: mappedOrder.orderReference,
+    riderId: String(mappedOrder.riderId),
+    riderName: riderName || mappedOrder.riderName || 'Rider',
+    customerName: mappedOrder.customerName,
+    deliveryAddress: mappedOrder.deliveryAddress,
+    deliveryBarangay: mappedOrder.deliveryBarangay,
+    status: mappedOrder.status,
+    destinationLatitude: mappedOrder.deliveryLatitude,
+    destinationLongitude: mappedOrder.deliveryLongitude,
+    latitude: Number.isFinite(lat) ? lat : null,
+    longitude: Number.isFinite(lng) ? lng : null,
+    accuracy: Number.isFinite(acc) ? acc : null,
+    recordedAt: location?.recorded_at || null,
+    updatedAt: location?.updated_at || null,
+  };
+}
+
+/**
+ * Rider submits the latest GPS position for a delivery assigned to them.
+ *
+ * The authenticated account is always used as rider_id; any riderId supplied
+ * in the request body is ignored. Coordinates are validated again on the
+ * server even though the browser also validates them.
+ */
+router.post('/rider/location', requireRider, async (req: AuthRequest, res: Response) => {
+  try {
+    const riderId = req.dbUser!.id;
+    const orderId = String(req.body?.orderId || '').trim();
+    const latitude = Number(req.body?.latitude);
+    const longitude = Number(req.body?.longitude);
+    const rawAccuracy = req.body?.accuracy;
+    const accuracy =
+      rawAccuracy === null || rawAccuracy === undefined || rawAccuracy === ''
+        ? null
+        : Number(rawAccuracy);
+
+    if (!orderId || orderId.length > 64) {
+      return res.status(400).json({ error: 'A valid delivery order id is required.' });
+    }
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 ||
+      Math.abs(longitude) > 180
+    ) {
+      return res.status(400).json({ error: 'Invalid GPS coordinates.' });
+    }
+    if (accuracy !== null && (!Number.isFinite(accuracy) || accuracy < 0)) {
+      return res.status(400).json({ error: 'Invalid GPS accuracy value.' });
+    }
+
+    const throttle = checkRiderLocationThrottle(riderId);
+    if (!throttle.allowed) {
+      res.setHeader('Retry-After', String(throttle.retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Location updates are arriving too quickly. Please slow down.',
+        code: 'RATE_LIMITED',
+      });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: order, error: orderErr } = await supabase
+      .from('orders')
+      .select('*')
+      .eq('id', orderId)
+      .maybeSingle();
+
+    if (orderErr) throw orderErr;
+    if (!order) return res.status(404).json({ error: 'Delivery order not found.' });
+
+    const mapped = mapOrder(order);
+    if (mapped.fulfillmentType !== 'delivery') {
+      return res.status(400).json({ error: 'Location sharing is only available for deliveries.' });
+    }
+    if (mapped.status === 'completed' || mapped.status === 'cancelled') {
+      return res
+        .status(409)
+        .json({ error: 'This delivery is already closed.', code: 'DELIVERY_CLOSED' });
+    }
+    if (mapped.status !== 'out_for_delivery') {
+      return res.status(409).json({
+        error: 'Mark the delivery Out for Delivery before sharing your location.',
+        code: 'DELIVERY_NOT_STARTED',
+      });
+    }
+    if (!mapped.riderId || mapped.riderId !== riderId) {
+      return res.status(403).json({
+        error: 'This delivery is not assigned to your rider account.',
+        code: 'RIDER_NOT_ASSIGNED',
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const { data: saved, error: saveErr } = await supabase
+      .from('rider_locations')
+      .upsert(
+        {
+          rider_id: riderId,
+          order_id: mapped.id,
+          latitude: Number(latitude.toFixed(6)),
+          longitude: Number(longitude.toFixed(6)),
+          accuracy: accuracy === null ? null : Number(accuracy.toFixed(1)),
+          recorded_at: nowIso,
+          updated_at: nowIso,
+        },
+        { onConflict: 'order_id' },
+      )
+      .select()
+      .maybeSingle();
+
+    if (saveErr) {
+      if (isMissingRiderLocationsTable(saveErr)) {
+        return res.status(503).json({
+          error:
+            'Live rider tracking is not enabled yet. Run migration 006_rider_locations.sql in Supabase.',
+          code: 'RIDER_TRACKING_MIGRATION_REQUIRED',
+        });
+      }
+      throw saveErr;
+    }
+
+    return res.json({
+      location: {
+        orderId: mapped.id,
+        latitude: saved?.latitude ?? Number(latitude.toFixed(6)),
+        longitude: saved?.longitude ?? Number(longitude.toFixed(6)),
+        accuracy: saved?.accuracy ?? accuracy,
+        recordedAt: saved?.recorded_at || nowIso,
+        updatedAt: saved?.updated_at || nowIso,
+      },
+      savedAt: nowIso,
+    });
+  } catch (error) {
+    console.error('Rider location update failed:', error);
+    return res.status(500).json({ error: 'Could not save your location right now.' });
+  }
+});
+
+/**
+ * Admin/staff monitoring feed for active delivery riders.
+ * `?scope=history` returns recent completed/cancelled deliveries instead.
+ */
+router.get('/admin/rider-locations', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const scope = req.query.scope === 'history' ? 'history' : 'active';
+
+    let query = supabase.from('orders').select('*').eq('fulfillment_type', 'delivery');
+    if (scope === 'history') {
+      query = query
+        .in('status', ['completed', 'cancelled'])
+        .order('updated_at', { ascending: false })
+        .limit(100);
+    } else {
+      query = query
+        .neq('status', 'completed')
+        .neq('status', 'cancelled')
+        .order('created_at', { ascending: false })
+        .limit(200);
+    }
+
+    const { data: orders, error: ordersErr } = await query;
+    if (ordersErr) throw ordersErr;
+
+    const mappedOrders = (orders || [])
+      .map((row: any) => mapOrder(row))
+      .filter((order: any) => Boolean(order.riderId));
+
+    const scopedOrders = scope === 'history' ? mappedOrders.slice(0, 50) : mappedOrders;
+    const riderIds = Array.from(
+      new Set(scopedOrders.map((order: any) => String(order.riderId)).filter(Boolean)),
+    );
+    const orderIds = scopedOrders.map((order: any) => String(order.id));
+
+    const nameById = new Map<string, string>();
+    if (riderIds.length > 0) {
+      const { data: profiles, error: profilesErr } = await supabase
+        .from('profiles')
+        .select('id, full_name, email')
+        .in('id', riderIds);
+      if (profilesErr) throw profilesErr;
+      for (const profile of profiles || []) {
+        const fallback = String(profile.email || '').split('@')[0] || 'Rider';
+        nameById.set(profile.id, profile.full_name || fallback);
+      }
+    }
+
+    let locations: any[] = [];
+    let migrationRequired = false;
+    if (orderIds.length > 0) {
+      const { data: locs, error: locErr } = await supabase
+        .from('rider_locations')
+        .select('*')
+        .in('order_id', orderIds);
+      if (locErr) {
+        if (isMissingRiderLocationsTable(locErr)) migrationRequired = true;
+        else throw locErr;
+      } else {
+        locations = locs || [];
+      }
+    }
+
+    const locationByOrder = new Map<string, any>(
+      locations.map((loc: any) => [String(loc.order_id), loc]),
+    );
+
+    const riders = scopedOrders.map((order: any) => {
+      const riderId = String(order.riderId);
+      return mapAdminRiderLocation(
+        order,
+        locationByOrder.get(String(order.id)),
+        nameById.get(riderId) || null,
+      );
+    });
+
+    return res.json({
+      scope,
+      riders,
+      serverTime: new Date().toISOString(),
+      migrationRequired,
+    });
+  } catch (error) {
+    console.error('Admin rider locations load failed:', error);
+    return res.status(500).json({ error: 'Failed to load live rider locations.' });
+  }
+});
+
+/**
+ * Customer-safe endpoint. Requires the same reference + phone (or signed
+ * tracking token) verification used by the existing tracking page, and only
+ * returns the rider position for that single verified order.
+ */
+router.get('/tracking/:reference/rider-location', async (req: Request, res: Response) => {
+  try {
+    const ref = decodeURIComponent(req.params.reference || '')
+      .trim()
+      .replace(/^#/, '')
+      .toUpperCase();
+
+    if (!ref || ref.length < 4) {
+      return res.status(400).json({ error: 'Invalid order reference.' });
+    }
+
+    const rateKey = `${resolveRequestIp(req)}:${ref}`;
+    if (!checkRiderLocationReadLimit(rateKey)) {
+      res.setHeader('Retry-After', '60');
+      return res.status(429).json({
+        error: 'Too many location checks. Please wait a moment.',
+        code: 'RATE_LIMITED',
+      });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const orderToken = getHeaderOrderToken(req);
+    const viewer = await resolveTrackSessionViewer(supabase, req);
+
+    if (!orderToken && !viewer) {
+      return res.status(403).json({
+        error: 'Please verify your order before viewing live rider location.',
+        code: 'ORDER_VERIFICATION_REQUIRED',
+      });
+    }
+
+    const record = await lookupTrackableRecord(supabase, ref);
+    if (!record || !isViewerAuthorizedForRecord(record, orderToken, viewer)) {
+      return res.status(403).json({
+        error: 'You are not authorized to view live location for this order.',
+        code: 'ORDER_VERIFICATION_REQUIRED',
+      });
+    }
+
+    if (record.recordType !== 'order') {
+      return res.status(404).json({ error: 'Live rider tracking is only available for deliveries.' });
+    }
+
+    const mapped = mapOrder(record.row);
+    const riderFirstName = mapped.riderName
+      ? String(mapped.riderName).trim().split(/\s+/)[0]
+      : null;
+    const base = {
+      status: mapped.status,
+      riderFirstName,
+      destinationLatitude: mapped.deliveryLatitude,
+      destinationLongitude: mapped.deliveryLongitude,
+      serverTime: new Date().toISOString(),
+    };
+
+    if (mapped.fulfillmentType !== 'delivery') {
+      return res.json({ ...base, available: false, reason: 'not_delivery' });
+    }
+    if (!mapped.riderId) {
+      return res.json({ ...base, available: false, reason: 'no_rider' });
+    }
+    if (mapped.status === 'completed') {
+      return res.json({ ...base, available: false, reason: 'completed' });
+    }
+    if (mapped.status === 'cancelled') {
+      return res.json({ ...base, available: false, reason: 'cancelled' });
+    }
+    if (mapped.status !== 'out_for_delivery') {
+      return res.json({ ...base, available: false, reason: 'not_started' });
+    }
+
+    const { data: location, error: locErr } = await supabase
+      .from('rider_locations')
+      .select('*')
+      .eq('order_id', mapped.id)
+      .maybeSingle();
+
+    if (locErr) {
+      if (isMissingRiderLocationsTable(locErr)) {
+        return res.json({ ...base, available: false, reason: 'unavailable' });
+      }
+      throw locErr;
+    }
+
+    if (!location) {
+      return res.json({ ...base, available: false, reason: 'no_location' });
+    }
+
+    return res.json({
+      ...base,
+      available: true,
+      latitude: Number(location.latitude),
+      longitude: Number(location.longitude),
+      accuracy: location.accuracy == null ? null : Number(location.accuracy),
+      recordedAt: location.recorded_at || null,
+      updatedAt: location.updated_at || null,
+    });
+  } catch (error) {
+    console.error('Customer rider location lookup failed:', error);
+    return res.status(500).json({ error: 'Unable to load live rider location right now.' });
+  }
+});
 
 // ============================================================================
 // RIDER DELIVERY PORTAL ENDPOINTS (requireRider: rider | staff | admin)

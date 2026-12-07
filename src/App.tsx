@@ -27,7 +27,10 @@ import {
 } from './features/admin/AdminOperationsPages';
 import { AdminSettingsPage } from './features/admin/AdminSettingsPage';
 import { AdminUsersPage } from './features/admin/AdminUsersPage';
+import { AdminRiderTrackingPage } from './features/admin/AdminRiderTrackingPage';
 import { RiderPortalPage } from './features/rider/RiderPortalPage';
+import { LoginPage } from './features/auth/LoginPage';
+import { RequireRole } from './components/auth/RequireRole';
 import { DemoPreviewModal } from './components/ui/DemoPreviewModal';
 
 export default function App() {
@@ -52,8 +55,18 @@ export default function App() {
                 <Route path="/track/:reference" element={<OrderTrackPage />} />
               </Route>
 
+              {/* Unified sign-in for Admin, Staff, Rider, and Customer accounts */}
+              <Route path="/login" element={<LoginPage />} />
+
               {/* Separate Authenticated Admin Dashboard */}
-              <Route path="/admin" element={<AdminLayout />}>
+              <Route
+                path="/admin"
+                element={
+                  <RequireRole allow={['admin', 'staff']}>
+                    <AdminLayout />
+                  </RequireRole>
+                }
+              >
                 <Route index element={<AdminOverviewPage mode="overview" />} />
                 <Route path="orders" element={<AdminOrdersPage />} />
                 <Route path="menu" element={<AdminMenuPage />} />
@@ -64,13 +77,22 @@ export default function App() {
                 <Route path="customers" element={<AdminCustomersPage />} />
                 <Route path="users" element={<AdminUsersPage />} />
                 <Route path="riders" element={<Navigate to="/admin/users" replace />} />
+                <Route path="rider-tracking" element={<AdminRiderTrackingPage />} />
                 <Route path="payments" element={<AdminPaymentsPage />} />
                 <Route path="settings" element={<AdminSettingsPage />} />
                 <Route path="reports" element={<AdminOverviewPage mode="reports" />} />
               </Route>
 
               {/* Separate Authenticated Delivery Rider Portal */}
-              <Route path="/rider" element={<RiderPortalPage />} />
+              <Route
+                path="/rider"
+                element={
+                  <RequireRole allow={['admin', 'staff', 'rider']}>
+                    <RiderPortalPage />
+                  </RequireRole>
+                }
+              />
+
 
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

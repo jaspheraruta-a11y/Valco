@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   ClipboardList,
@@ -18,18 +18,17 @@ import {
   Menu,
   X,
   ExternalLink,
-  ShieldAlert,
-  Database,
   UserCog,
+  Navigation,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../providers/AuthProvider';
 import { supabase } from '../../lib/supabase/client';
-import { Button, Input } from '../../components/ui/primitives';
 
 const ADMIN_NAV = [
   { to: '/admin', label: 'Overview', icon: LayoutDashboard, exact: true },
   { to: '/admin/orders', label: 'Orders', icon: ClipboardList },
+  { to: '/admin/rider-tracking', label: 'Rider Tracking', icon: Navigation },
   { to: '/admin/menu', label: 'Menu Management', icon: UtensilsCrossed },
   { to: '/admin/categories', label: 'Categories', icon: FolderKanban },
   { to: '/admin/platters', label: 'Party Platters', icon: Package },
@@ -71,21 +70,22 @@ function playNotificationChime() {
 }
 
 export function AdminLayout() {
-  const { user, profile, loading, error, isConfigured, signIn, logout, getFreshToken } =
-    useAuth();
+  const { profile, logout, getFreshToken } = useAuth();
+  const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [lastEventTick, setLastEventTick] = useState(0);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
 
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
   const lastNotifiedRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
 
   const isAuthorized = profile?.role === 'admin' || profile?.role === 'staff';
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
 
   // Lock body scroll & close on Escape when mobile sidebar drawer is open
   useEffect(() => {
@@ -241,181 +241,6 @@ export function AdminLayout() {
     };
   }, [isAuthorized, getFreshToken]);
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    if (!email.trim() || !password) {
-      setFormError('Please enter your email and password.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await signIn(email, password);
-      if (!res.ok) setFormError(res.error || 'Sign-in failed.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-[100dvh] bg-[#FAF6F0] flex items-center justify-center p-6">
-        <p className="text-sm text-[#82776D]">Verifying staff session…</p>
-      </div>
-    );
-  }
-
-  if (!isConfigured) {
-    return (
-      <div className="min-h-[100dvh] bg-[#FAF6F0] flex items-center justify-center p-4">
-        <div className="w-full max-w-lg bg-white border border-[#E8DDD0] rounded-2xl p-5 sm:p-8 space-y-5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#FAF6F0] border border-[#E8DDD0] flex items-center justify-center shrink-0">
-              <Database className="w-5 h-5 text-[#C98A3E]" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[#C98A3E]">Supabase Connection Required</p>
-              <h1 className="font-serif text-xl sm:text-2xl font-semibold text-[#3D2817]">
-                Connect Your Supabase Project
-              </h1>
-            </div>
-          </div>
-          <p className="text-sm text-[#82776D] leading-relaxed">
-            VALCO Cafe is configured for Supabase PostgreSQL, Authentication, Storage, and
-            Realtime. Complete these two steps to activate the storefront and admin dashboard:
-          </p>
-          <ol className="space-y-3 text-sm text-[#30251D] list-decimal list-inside bg-[#FAF6F0] border border-[#E8DDD0] rounded-xl p-4 break-words">
-            <li>
-              Add <code className="font-mono text-xs">VITE_SUPABASE_URL</code>,{' '}
-              <code className="font-mono text-xs">VITE_SUPABASE_ANON_KEY</code>,{' '}
-              <code className="font-mono text-xs">SUPABASE_URL</code>, and{' '}
-              <code className="font-mono text-xs">SUPABASE_SERVICE_ROLE_KEY</code> in{' '}
-              <strong>Settings → Secrets</strong>.
-            </li>
-            <li>
-              Run <code className="font-mono text-xs">supabase/migrations/001_valco_schema.sql</code>{' '}
-              in your Supabase SQL Editor to create tables, RLS policies, and Storage buckets.
-            </li>
-          </ol>
-          <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-            <Link to="/" className="text-xs font-medium text-[#82776D] hover:text-[#3D2817]">
-              ← Return to Customer Storefront
-            </Link>
-            <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
-              Reload After Setup
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="min-h-[100dvh] bg-[#FAF6F0] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white border border-[#E8DDD0] rounded-2xl p-5 sm:p-8 space-y-6">
-          <div>
-            <p className="text-xs font-medium text-[#C98A3E]">VALCO Cafe Operations</p>
-            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#3D2817] mt-1">
-              Staff &amp; Admin Sign-In
-            </h1>
-            <p className="text-sm text-[#82776D] mt-2 leading-relaxed">
-              Sign in with your Supabase staff credentials to manage live orders, menu items,
-              operating hours, and catering inquiries.
-            </p>
-          </div>
-
-          {(formError || error) && (
-            <div className="p-3 rounded-lg bg-[#A63A2B]/10 text-[#A63A2B] text-xs">
-              {formError || error}
-            </div>
-          )}
-
-          <form onSubmit={handleAuthSubmit} className="space-y-4">
-            <div>
-              <label
-                htmlFor="admin-email"
-                className="block text-xs font-medium text-[#3D2817] mb-1.5"
-              >
-                Email Address
-              </label>
-              <Input
-                id="admin-email"
-                type="email"
-                autoComplete="email"
-                required
-                placeholder="staff@valcocafe.ph"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="admin-password"
-                className="block text-xs font-medium text-[#3D2817] mb-1.5"
-              >
-                Password
-              </label>
-              <Input
-                id="admin-password"
-                type="password"
-                autoComplete="current-password"
-                required
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-            <Button type="submit" size="lg" className="w-full" disabled={submitting}>
-              {submitting ? 'Signing In…' : 'Sign In to Dashboard'}
-            </Button>
-          </form>
-
-          <div className="pt-4 border-t border-[#E8DDD0] text-center">
-            <Link to="/" className="text-xs font-medium text-[#82776D] hover:text-[#3D2817]">
-              ← Return to Customer Storefront
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAuthorized) {
-    return (
-      <div className="min-h-[100dvh] bg-[#FAF6F0] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white border border-[#E8DDD0] rounded-2xl p-5 sm:p-8 text-center space-y-4">
-          <ShieldAlert className="w-10 h-10 text-[#A63A2B] mx-auto" />
-          <h1 className="font-serif text-2xl font-semibold text-[#3D2817]">
-            Staff Access Required
-          </h1>
-          <p className="text-sm text-[#82776D]">
-            Signed in as <strong className="text-[#30251D] break-all">{user.email}</strong>, which does not
-            currently have admin or staff privileges in <code className="font-mono text-xs">public.profiles</code>.
-          </p>
-          {error && (
-            <p className="text-xs text-[#A63A2B] bg-[#A63A2B]/10 rounded-lg p-2.5">{error}</p>
-          )}
-          <div className="flex flex-wrap justify-center gap-3 pt-2">
-            {profile?.role === 'rider' && (
-              <Link to="/rider">
-                <Button>Open Rider Portal</Button>
-              </Link>
-            )}
-            <Button variant="outline" onClick={() => void logout()}>
-              Sign Out
-            </Button>
-            <Link to="/">
-              <Button variant={profile?.role === 'rider' ? 'outline' : 'primary'}>
-                Customer Website
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <AdminRealtimeContext.Provider value={{ lastEventTick }}>
       <div className="min-h-[100dvh] bg-[#F7F4EE] text-[#30251D] flex overflow-x-clip">
@@ -456,7 +281,7 @@ export function AdminLayout() {
             </div>
             <button
               type="button"
-              onClick={() => void logout()}
+              onClick={() => void handleLogout()}
               className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-[#A63A2B] hover:bg-[#A63A2B]/10 transition-colors"
             >
               <LogOut className="w-4 h-4" />
@@ -522,7 +347,7 @@ export function AdminLayout() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void logout()}
+                  onClick={() => void handleLogout()}
                   className="w-full flex items-center gap-3 min-h-[44px] px-3 py-2 rounded-lg text-sm font-medium text-[#A63A2B] hover:bg-[#A63A2B]/10 touch-manipulation"
                 >
                   <LogOut className="w-4 h-4 shrink-0" />

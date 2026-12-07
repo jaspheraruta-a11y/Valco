@@ -220,6 +220,46 @@ export interface OrderRecord {
   }>;
 }
 
+export interface AdminRiderLocationRecord {
+  orderId: string;
+  orderReference: string;
+  riderId: string;
+  riderName: string;
+  customerName: string;
+  deliveryAddress: string | null;
+  deliveryBarangay: string | null;
+  status: OrderRecord['status'];
+  destinationLatitude: number | null;
+  destinationLongitude: number | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy: number | null;
+  recordedAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface PublicRiderLocationSnapshot {
+  available: boolean;
+  reason?:
+    | 'not_delivery'
+    | 'no_rider'
+    | 'not_started'
+    | 'completed'
+    | 'cancelled'
+    | 'no_location'
+    | 'unavailable';
+  status: OrderRecord['status'];
+  riderFirstName: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy: number | null;
+  recordedAt: string | null;
+  updatedAt: string | null;
+  destinationLatitude: number | null;
+  destinationLongitude: number | null;
+  serverTime: string;
+}
+
 export interface ReservationRecord {
   id: string;
   referenceCode: string;

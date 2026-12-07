@@ -36,6 +36,7 @@ import {
   OrderReviewModal,
   StarRatingDisplay,
 } from '../../components/orders/OrderReviewModal';
+import { CustomerRiderTracker } from './CustomerRiderTracker';
 import {
   formatOrderStatus,
   formatPaymentMethod,
@@ -690,6 +691,13 @@ export function OrderTrackPage() {
             </div>
           )}
 
+          {/* Live rider location for an active delivery */}
+          <CustomerRiderTracker
+            order={order}
+            trackingToken={activeTrackingToken}
+            accessToken={accessToken}
+          />
+
           {/* Reservation Details */}
           {recordType === 'reservation' && (
             <div className="pt-4 border-t border-[#E8DDD0] grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
@@ -764,6 +772,7 @@ export function OrderTrackPage() {
           {/* Pinned Delivery Map Confirmation (for Delivery Orders with coordinates) */}
           {recordType === 'order' &&
             order.fulfillmentType === 'delivery' &&
+            !(order.status === 'out_for_delivery' && order.riderFirstName) &&
             typeof order.deliveryLatitude === 'number' &&
             typeof order.deliveryLongitude === 'number' && (
               <div className="pt-4 border-t border-[#E8DDD0] space-y-2">
